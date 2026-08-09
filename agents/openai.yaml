@@ -1,0 +1,4 @@
+interface:
+  display_name: "DocumentJsV1.2"
+  short_description: "Archive authorized web documents with resumable screenshots"
+  default_prompt: "Use $document-js-v1-2 to save an authorized web document as a resumable offline screenshot archive."
