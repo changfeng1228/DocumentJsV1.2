@@ -28,6 +28,12 @@ Use $document-js-v2 to save this authorized web document as a resumable offline 
 
 For KDocs readers, the skill automatically routes to `references/kdocs.md` and `scripts/kdocs_adapter.py`.
 
+## High-fidelity KDocs capture
+
+When source quality matters more than file size, the KDocs adapter can validate a DPR 3 viewport capture, crop from verified DOM geometry, and enforce an approved minimum page resolution. The validated portrait-document target is at least `2200×3000` pixels per page; the real regression sample produced `2388×3375` PNG pages.
+
+High-fidelity mode rejects clipped pages, ambiguous adjacent-page geometry, missing capture bounds, and captures below the stored preflight resolution. See `references/kdocs.md` for the guarded browser sequence and commands.
+
 ## PDF output
 
 After the archive is verified and finalized, build a PDF with:

@@ -71,7 +71,9 @@ Before formal batch execution:
 3. Confirm that all three observed page numbers or labels match their pictures.
 4. Confirm that all three crops contain the complete page without fixed UI covering content.
 5. Confirm that the three screenshot hashes are different.
-6. Report the results in user-readable language.
+6. Record and report each cropped image's pixel dimensions.
+7. When the user prioritizes fidelity, agree on a minimum source-pixel target and reject every sample below it. Treat post-capture enlargement as a derivative, never as an original capture.
+8. Report the results in user-readable language.
 
 Do not begin bulk capture until every preflight check passes. Treat page selection and crop checks as manual visual confirmations backed by deterministic hash/crop tooling; do not infer them from filenames alone. For KDocs, run the adapter preflight in `references/kdocs.md`.
 
@@ -91,7 +93,7 @@ Apply these guards:
 3. Require the main image or canvas to have non-zero dimensions and the browser to be in the expected reader state.
 4. Dismiss only nonessential overlays that obstruct the document. Do not remove attribution or watermarks.
 5. Prefer an element screenshot when it is reliable for that reader. Fall back to a normal viewport screenshot plus local crop when the page is canvas-based or element capture is unstable.
-6. Use PNG unless file size becomes impractical; then use high-quality JPEG.
+6. Use PNG unless file size becomes impractical; when the user explicitly prioritizes fidelity over size, keep PNG and do not downsample.
 7. If crop bounds are missing or abnormal, preserve the raw screenshot under a diagnostic directory, do not register it, and stop for review.
 8. Check the cropped screenshot hash before registration. On any duplicate, stop immediately; never continue producing repeated files.
 
@@ -172,3 +174,4 @@ After replacing any registered screenshot, re-run archive verification and rebui
 - If the user asks only for PDF, still create and verify the screenshot archive first; do not use PDF output to bypass the capture state machine.
 - If browser automation cannot operate a control because trusted input is required, ask the user to click it manually and continue from the resulting page.
 - If capture quality is unreadable, retry at a larger browser zoom or capture smaller regions rather than silently accepting poor images.
+- Never register an AI-upscaled or conventionally enlarged image as the source screenshot. Preserve it only as an optional derivative beside the verified original.

@@ -26,6 +26,36 @@ python scripts/kdocs_adapter.py preflight --archive <archive> --total-pages <N> 
 
 The adapter crops with the 95th-percentile white-boundary signal that succeeded on both ordinary text pages and a large dark-image page. Three cropped hashes must be different.
 
+## Optional high-fidelity profile
+
+Use this profile only when the user explicitly prioritizes source quality over file size. It was validated on a portrait KDocs reader containing SVG text and a large dark raster image; keep the thresholds configurable for other documents.
+
+1. Prefer PNG and target `deviceScaleFactor: 3` through `Emulation.setDeviceMetricsOverride`.
+2. Enlarge the virtual viewport only enough for exactly one target `.canvas-unit` to fit completely. Do not use `captureBeyondViewport:true`.
+3. Activate the target page, poll until its page number is stable, then run:
+
+```text
+python scripts/kdocs_adapter.py geometry-js --expected-page <N> --previous-page <N-1> --min-page-width 2200 --min-page-height 3000
+```
+
+4. Execute the returned read-only JavaScript immediately before capture. Continue only when it reports `ok:true`, exactly one complete page, the expected page number, and pixel dimensions at or above the approved minimum.
+5. Take a normal viewport PNG with a new unique path for every attempt. Pass the returned `pixel_bounds` to the adapter as `LEFT,TOP,WIDTH,HEIGHT`.
+6. Use the same minimum dimensions and geometry crop for page 1, page 2, and the representative image page during preflight:
+
+```text
+python scripts/kdocs_adapter.py preflight --archive <archive> --total-pages <N> --representative-page <R> --sample 1:1:<raw-1> --sample 2:2:<raw-2> --sample <R>:<R>:<raw-R> --sample-bounds 1:<bounds-1> --sample-bounds 2:<bounds-2> --sample-bounds <R>:<bounds-R> --min-page-width 2200 --min-page-height 3000 --confirm-page-match --confirm-crop-complete
+```
+
+For the validated document, DPR 3 produced `2388x3375` page images instead of approximately `1194x1688`. Do not hard-code its viewport dimensions or page bounds for another browser, document, or session.
+
+The high-fidelity preflight stores its quality profile. Every later `process` call must provide fresh verified geometry:
+
+```text
+python scripts/kdocs_adapter.py process --archive <archive> --raw <raw-file> --expected-page <N> --observed-page <N> --previous-page <N-1> --capture-bounds LEFT,TOP,WIDTH,HEIGHT --label <visible-label>
+```
+
+If high-fidelity geometry is absent, ambiguous, clipped, outside the screenshot, or below the stored minimum, stop and save the raw diagnostic without registration.
+
 ## Page state machine
 
 For every target page, perform exactly this sequence:
@@ -56,9 +86,12 @@ KDocs activation can require more than one click position. Use a small bounded s
 - Do not use CDP `captureBeyondViewport:true`; it hung in the validated environment.
 - Use normal viewport `Page.captureScreenshot` with `captureBeyondViewport:false`, then crop locally.
 - Retry an individual CDP screenshot request at most three times after a short pause. Stop if all attempts fail.
+- Give each screenshot attempt a unique output path. A timed-out request may still write its file later; never register a file from a timed-out call, never reuse its path, and revalidate page number and geometry before retrying.
+- Keep page-changing mutations separate from polling. Do not run a long JavaScript loop that repeatedly scrolls or clicks: if the client times out, page JavaScript may continue changing the reader in the background. Perform one bounded scroll or activation, then use a separate read-only polling or geometry call.
+- Set the HTTP/tool timeout longer than the in-page polling bound. Client abandonment is not proof that page-side JavaScript stopped.
 - Scale the page only enough to fit the current viewport, and determine and validate that scale during preflight. Do not reuse a scale from another viewport or document without rechecking it.
 
-Process each raw screenshot with:
+Process each standard-quality raw screenshot with:
 
 ```text
 python scripts/kdocs_adapter.py process --archive <archive> --raw <raw-file> --expected-page <N> --observed-page <N> --previous-page <N-1> --label <visible-label>

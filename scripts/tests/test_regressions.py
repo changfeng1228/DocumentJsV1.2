@@ -18,6 +18,8 @@ import kdocs_adapter as kdocs  # noqa: E402
 
 ARCHIVE = SCRIPTS / "archive.py"
 ADAPTER = SCRIPTS / "kdocs_adapter.py"
+HIGH_BOUNDS = (1335, 335, 2388, 3375)
+LOW_BOUNDS = (668, 132, 1194, 1688)
 
 
 def run_json(script: Path, *args: str, expect_ok: bool = True) -> dict:
@@ -52,6 +54,41 @@ def make_page(path: Path, marker: int, *, dark_image: bool = False, crop_fail: b
         for y in range(180, 1050, 75):
             draw.rectangle((250, y, 820 - marker * 3, y + 18), fill=(20, 20, 20))
         draw.rectangle((250, 1110, 350 + marker * 20, 1160), fill=(40, 80, 150))
+    image.save(path)
+
+
+def make_geometry_page(
+    path: Path,
+    marker: int,
+    *,
+    bounds: tuple[int, int, int, int] = HIGH_BOUNDS,
+    raw_size: tuple[int, int] = (5100, 3900),
+    dark_image: bool = False,
+) -> None:
+    left, top, width, height = bounds
+    image = Image.new("RGB", raw_size, "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((left, top, left + width - 1, top + height - 1), outline=(215, 215, 215), width=max(2, width // 500))
+    line_height = max(10, height // 70)
+    if dark_image:
+        draw.rectangle(
+            (left + width // 12, top + height // 3, left + width * 11 // 12, top + height * 5 // 6),
+            fill=(5, 9, 20),
+        )
+        draw.ellipse(
+            (left + width // 3, top + height // 2, left + width * 2 // 3, top + height * 4 // 5),
+            fill=(35 + marker * 4, 65, 115),
+        )
+    else:
+        for offset in range(height // 10, height * 8 // 10, height // 14):
+            draw.rectangle(
+                (left + width // 10, top + offset, left + width * 8 // 10 - marker * 5, top + offset + line_height),
+                fill=(15, 15, 15),
+            )
+    draw.rectangle(
+        (left + width // 10, top + height * 9 // 10, left + width // 4 + marker * 20, top + height * 9 // 10 + line_height),
+        fill=(30, 70, 145),
+    )
     image.save(path)
 
 
@@ -91,7 +128,16 @@ class ArchiveFixture(unittest.TestCase):
             "--confirm-crop-complete",
         )
 
-    def process(self, raw: Path, expected: int, observed: int, previous: int | None = None, *, ok=True) -> dict:
+    def process(
+        self,
+        raw: Path,
+        expected: int,
+        observed: int,
+        previous: int | None = None,
+        *,
+        capture_bounds: tuple[int, int, int, int] | None = None,
+        ok=True,
+    ) -> dict:
         args = [
             "process",
             "--archive", self.archive,
@@ -101,7 +147,35 @@ class ArchiveFixture(unittest.TestCase):
         ]
         if previous is not None:
             args.extend(["--previous-page", str(previous)])
+        if capture_bounds is not None:
+            args.extend(["--capture-bounds", ",".join(map(str, capture_bounds))])
         return run_json(ADAPTER, *args, expect_ok=ok)
+
+    def high_fidelity_preflight(
+        self,
+        raws: tuple[Path, Path, Path],
+        *,
+        bounds: tuple[int, int, int, int] = HIGH_BOUNDS,
+        min_width: int = 2200,
+        min_height: int = 3000,
+    ) -> dict:
+        return run_json(
+            ADAPTER,
+            "preflight",
+            "--archive", self.archive,
+            "--total-pages", "3",
+            "--representative-page", "3",
+            "--sample", f"1:1:{raws[0]}",
+            "--sample", f"2:2:{raws[1]}",
+            "--sample", f"3:3:{raws[2]}",
+            "--sample-bounds", f"1:{','.join(map(str, bounds))}",
+            "--sample-bounds", f"2:{','.join(map(str, bounds))}",
+            "--sample-bounds", f"3:{','.join(map(str, bounds))}",
+            "--min-page-width", str(min_width),
+            "--min-page-height", str(min_height),
+            "--confirm-page-match",
+            "--confirm-crop-complete",
+        )
 
 
 class KDocsRegressionTests(ArchiveFixture):
@@ -201,6 +275,99 @@ class KDocsRegressionTests(ArchiveFixture):
         final = run_json(ADAPTER, "finalize", "--archive", self.archive)
         self.assertEqual(3, final["page_count"])
         self.assertTrue(final["finalized"]["completed"])
+
+    def test_high_fidelity_geometry_preflight_accepts_text_and_dark_image(self) -> None:
+        raws = tuple(self.root / f"high-{number}.png" for number in range(1, 4))
+        make_geometry_page(raws[0], 1)
+        make_geometry_page(raws[1], 2)
+        make_geometry_page(raws[2], 3, dark_image=True)
+        report = self.high_fidelity_preflight(raws)
+        self.assertEqual("high-fidelity", report["quality_profile"]["mode"])
+        self.assertTrue(report["quality_profile"]["requires_capture_bounds"])
+        self.assertEqual(
+            [[HIGH_BOUNDS[2], HIGH_BOUNDS[3]]] * 3,
+            [sample["pixel_dimensions"] for sample in report["samples"]],
+        )
+        self.assertTrue(
+            all(sample["crop_method"] == "verified-dom-geometry" for sample in report["samples"])
+        )
+
+    def test_high_fidelity_rejects_low_source_pixels(self) -> None:
+        raws = tuple(self.root / f"low-{number}.png" for number in range(1, 4))
+        for number, raw in enumerate(raws, 1):
+            make_geometry_page(
+                raw,
+                number,
+                bounds=LOW_BOUNDS,
+                raw_size=(2550, 1950),
+                dark_image=number == 3,
+            )
+        failure = run_json(
+            ADAPTER,
+            "preflight",
+            "--archive", self.archive,
+            "--total-pages", "3",
+            "--representative-page", "3",
+            "--sample", f"1:1:{raws[0]}",
+            "--sample", f"2:2:{raws[1]}",
+            "--sample", f"3:3:{raws[2]}",
+            "--sample-bounds", f"1:{','.join(map(str, LOW_BOUNDS))}",
+            "--sample-bounds", f"2:{','.join(map(str, LOW_BOUNDS))}",
+            "--sample-bounds", f"3:{','.join(map(str, LOW_BOUNDS))}",
+            "--min-page-width", "2200",
+            "--min-page-height", "3000",
+            "--confirm-page-match",
+            "--confirm-crop-complete",
+            expect_ok=False,
+        )
+        self.assertEqual("CaptureQualityError", failure["error_type"])
+        self.assertFalse((self.archive / kdocs.PREFLIGHT_NAME).exists())
+        self.assertTrue(any((self.archive / "diagnostics").glob("*preflight-quality-failed*")))
+
+    def test_high_fidelity_requires_fresh_bounds_and_resume_keeps_profile(self) -> None:
+        raws = tuple(self.root / f"resume-high-{number}.png" for number in range(1, 4))
+        for number, raw in enumerate(raws, 1):
+            make_geometry_page(raw, number, dark_image=number == 3)
+        self.high_fidelity_preflight(raws)
+        failure = self.process(raws[0], 1, 1, ok=False)
+        self.assertEqual("CaptureQualityError", failure["error_type"])
+        self.assertEqual(0, run_json(ARCHIVE, "status", "--archive", self.archive)["page_count"])
+        self.assertTrue(any((self.archive / "diagnostics").glob("*quality-failed*")))
+        added = self.process(raws[0], 1, 1, capture_bounds=HIGH_BOUNDS)
+        self.assertEqual([HIGH_BOUNDS[2], HIGH_BOUNDS[3]], added["pixel_dimensions"])
+        resumed = run_json(ADAPTER, "resume", "--archive", self.archive)
+        self.assertEqual("high-fidelity", resumed["quality_profile"]["mode"])
+        self.assertEqual(2, resumed["next_page"])
+
+    def test_invalid_geometry_saves_diagnostic_without_registration(self) -> None:
+        raws = tuple(self.root / f"invalid-high-{number}.png" for number in range(1, 4))
+        for number, raw in enumerate(raws, 1):
+            make_geometry_page(raw, number, dark_image=number == 3)
+        self.high_fidelity_preflight(raws)
+        failure = self.process(
+            raws[0],
+            1,
+            1,
+            capture_bounds=(4900, 3700, 500, 500),
+            ok=False,
+        )
+        self.assertEqual("CropError", failure["error_type"])
+        self.assertEqual(0, run_json(ARCHIVE, "status", "--archive", self.archive)["page_count"])
+        self.assertTrue(any((self.archive / "diagnostics").glob("*crop-failed*")))
+
+    def test_geometry_js_requires_one_complete_page_and_minimum_pixels(self) -> None:
+        payload = run_json(
+            ADAPTER,
+            "geometry-js",
+            "--expected-page", "9",
+            "--previous-page", "8",
+            "--min-page-width", "2200",
+            "--min-page-height", "3000",
+        )
+        self.assertEqual([2200, 3000], payload["minimum_page_pixels"])
+        self.assertIn("complete.length!==1", payload["code"])
+        self.assertIn("page-geometry-ambiguous", payload["code"])
+        self.assertIn("page-pixels-below-minimum", payload["code"])
 
 
 class ArchiveReplacementTests(ArchiveFixture):

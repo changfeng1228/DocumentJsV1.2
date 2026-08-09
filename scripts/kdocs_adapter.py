@@ -36,6 +36,10 @@ class DuplicateCaptureError(CaptureGuardError):
     """Raised when a screenshot repeats a registered page."""
 
 
+class CaptureQualityError(CaptureGuardError):
+    """Raised when a screenshot does not meet the approved source-pixel target."""
+
+
 @dataclass(frozen=True)
 class CropResult:
     image: Image.Image
@@ -153,6 +157,25 @@ def validate_bounds(
         raise CropError(f"Crop aspect ratio is abnormal: {aspect:.3f}")
 
 
+def validate_quality_dimensions(
+    image_size: tuple[int, int],
+    min_width: int = 0,
+    min_height: int = 0,
+) -> None:
+    if min_width < 0 or min_height < 0:
+        raise CaptureQualityError("Minimum page dimensions must not be negative")
+    if bool(min_width) != bool(min_height):
+        raise CaptureQualityError(
+            "High-fidelity capture requires both minimum page width and height"
+        )
+    width, height = image_size
+    if min_width and (width < min_width or height < min_height):
+        raise CaptureQualityError(
+            f"Cropped page is {width}x{height}; high-fidelity minimum is "
+            f"{min_width}x{min_height}"
+        )
+
+
 def detect_crop_bounds(image: Image.Image) -> tuple[int, int, int, int]:
     """Find a portrait white page using the validated 95th-percentile boundary signal."""
     gray = image.convert("L")
@@ -178,10 +201,18 @@ def detect_crop_bounds(image: Image.Image) -> tuple[int, int, int, int]:
 
 def crop_page(
     raw_path: Path,
+    capture_bounds: tuple[int, int, int, int] | None = None,
     fallback_bounds: tuple[int, int, int, int] | None = None,
 ) -> CropResult:
     with Image.open(raw_path) as opened:
         image = opened.convert("RGB")
+    if capture_bounds is not None:
+        if fallback_bounds is not None:
+            raise CropError("Use either capture bounds or fallback bounds, not both")
+        validate_bounds(capture_bounds, image.size)
+        return CropResult(
+            image.crop(capture_bounds), capture_bounds, "verified-dom-geometry"
+        )
     try:
         bounds = detect_crop_bounds(image)
         method = "detected-95th-percentile"
@@ -243,6 +274,21 @@ def parse_bounds(value: str) -> tuple[int, int, int, int]:
     return left, top, left + width, top + height
 
 
+def parse_page_bounds(value: str) -> tuple[int, tuple[int, int, int, int]]:
+    parts = value.split(":", 1)
+    if len(parts) != 2:
+        raise argparse.ArgumentTypeError(
+            "sample bounds must be PAGE:LEFT,TOP,WIDTH,HEIGHT"
+        )
+    try:
+        page = int(parts[0])
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("sample bounds page must be an integer") from exc
+    if page < 1:
+        raise argparse.ArgumentTypeError("sample bounds page must be positive")
+    return page, parse_bounds(parts[1])
+
+
 def command_poll_js(args: argparse.Namespace) -> None:
     if args.expected_page > 1 and args.previous_page != args.expected_page - 1:
         raise CaptureGuardError("Sequential polling requires --previous-page equal to expected page minus one")
@@ -267,12 +313,76 @@ return {{ok:false,error:'page-state-timeout',expected:target,previous,last,lastT
     output({"ok": True, "selector": PAGE_INFO_SELECTOR, "code": code})
 
 
+def command_geometry_js(args: argparse.Namespace) -> None:
+    if args.expected_page > 1 and args.previous_page != args.expected_page - 1:
+        raise CaptureGuardError(
+            "Sequential geometry validation requires --previous-page equal to expected page minus one"
+        )
+    validate_quality_dimensions(
+        (args.min_page_width, args.min_page_height),
+        args.min_page_width,
+        args.min_page_height,
+    )
+    previous = "null" if args.previous_page is None else str(args.previous_page)
+    code = f"""(async()=>{{
+const target={args.expected_page},previous={previous},deadline=performance.now()+{args.timeout_ms};
+let last=null,stable=0,lastText='';
+while(performance.now()<=deadline){{
+  const statusNode=document.querySelector({json.dumps(PAGE_INFO_SELECTOR)});
+  lastText=statusNode?statusNode.textContent:'';
+  const numbers=lastText.match(/[0-9]+/g)||[];
+  const current=numbers.length?Number(numbers[0]):null,total=numbers.length>1?Number(numbers[1]):null;
+  stable=current===last?stable+1:1;last=current;
+  if(current===target&&(previous===null||current!==previous)&&stable>={args.stable_reads}){{
+    const workspace=document.querySelector('#workspace');
+    const workspaceRect=workspace?workspace.getBoundingClientRect():{{top:0,bottom:innerHeight}};
+    const viewportTop=Math.max(0,workspaceRect.top),viewportBottom=Math.min(innerHeight,workspaceRect.bottom);
+    const visible=[...document.querySelectorAll('.canvas-unit')].map((node,index)=>{{
+      const rect=node.getBoundingClientRect();
+      const visibleWidth=Math.max(0,Math.min(rect.right,innerWidth)-Math.max(rect.left,0));
+      const visibleHeight=Math.max(0,Math.min(rect.bottom,viewportBottom)-Math.max(rect.top,viewportTop));
+      return {{node,index,rect,visibleArea:visibleWidth*visibleHeight}};
+    }}).filter(item=>item.rect.width>0&&item.rect.height>0&&item.visibleArea>0);
+    const complete=visible.filter(item=>item.rect.left>=0&&item.rect.top>=viewportTop&&item.rect.right<=innerWidth&&item.rect.bottom<=viewportBottom);
+    if(complete.length!==1){{
+      return {{ok:false,error:complete.length?'page-geometry-ambiguous':'page-not-fully-visible',expected:target,current,total,dpr:devicePixelRatio,viewport:[innerWidth,innerHeight],candidates:visible.map(item=>[item.index,item.rect.x,item.rect.y,item.rect.width,item.rect.height,item.visibleArea])}};
+    }}
+    const rect=complete[0].rect,dpr=devicePixelRatio;
+    const left=Math.round(rect.left*dpr),top=Math.round(rect.top*dpr),right=Math.round(rect.right*dpr),bottom=Math.round(rect.bottom*dpr);
+    const pageWidth=right-left,pageHeight=bottom-top;
+    if(pageWidth<{args.min_page_width}||pageHeight<{args.min_page_height}){{
+      return {{ok:false,error:'page-pixels-below-minimum',expected:target,current,total,dpr,viewport:[innerWidth,innerHeight],page_pixels:[pageWidth,pageHeight],minimum:[{args.min_page_width},{args.min_page_height}]}};
+    }}
+    return {{ok:true,current,total,stable,dpr,viewport:[innerWidth,innerHeight],css_bounds:[rect.left,rect.top,rect.width,rect.height],pixel_bounds:[left,top,pageWidth,pageHeight],page_pixels:[pageWidth,pageHeight]}};
+  }}
+  await new Promise(resolve=>setTimeout(resolve,{args.poll_ms}));
+}}
+return {{ok:false,error:'page-state-timeout',expected:target,previous,last,lastText}};
+}})()"""
+    output({
+        "ok": True,
+        "selector": PAGE_INFO_SELECTOR,
+        "code": code,
+        "minimum_page_pixels": [args.min_page_width, args.min_page_height],
+    })
+
+
 def command_preflight(args: argparse.Namespace) -> None:
     archive = Path(args.archive).expanduser().resolve()
     manifest = load_manifest(archive)
     preflight_path = archive / PREFLIGHT_NAME
     preflight_path.unlink(missing_ok=True)
     samples = [parse_sample(value) for value in args.sample]
+    sample_bounds_items = [parse_page_bounds(value) for value in args.sample_bounds]
+    sample_bounds = dict(sample_bounds_items)
+    if len(sample_bounds) != len(sample_bounds_items):
+        raise CaptureGuardError("Preflight sample bounds contain duplicate page numbers")
+    validate_quality_dimensions(
+        (args.min_page_width, args.min_page_height),
+        args.min_page_width,
+        args.min_page_height,
+    )
+    high_fidelity = bool(args.min_page_width)
     pages = [sample[0] for sample in samples]
     required = {1, 2, args.representative_page}
     if args.representative_page in {1, 2} or len(samples) != 3 or set(pages) != required:
@@ -283,6 +393,12 @@ def command_preflight(args: argparse.Namespace) -> None:
         raise CaptureGuardError("Detected total page count is smaller than a preflight sample page")
     if not args.confirm_page_match or not args.confirm_crop_complete:
         raise CaptureGuardError("Preflight requires visual page-match and crop-completeness confirmation")
+    if sample_bounds and set(sample_bounds) != required:
+        raise CaptureGuardError("Preflight sample bounds must cover exactly the three sample pages")
+    if high_fidelity and set(sample_bounds) != required:
+        raise CaptureGuardError(
+            "High-fidelity preflight requires verified DOM bounds for all three sample pages"
+        )
 
     folder = archive / "preflight"
     folder.mkdir(parents=True, exist_ok=True)
@@ -293,10 +409,14 @@ def command_preflight(args: argparse.Namespace) -> None:
         if not raw.is_file() or raw.suffix.lower() not in SUPPORTED_EXTENSIONS:
             raise CaptureGuardError(f"Invalid preflight screenshot: {raw}")
         try:
-            result = crop_page(raw)
-        except CropError:
-            diagnostic = save_diagnostic(archive, raw, page, "preflight-crop-failed")
-            raise CropError(f"Preflight crop failed; raw screenshot saved at {diagnostic}")
+            result = crop_page(raw, capture_bounds=sample_bounds.get(page))
+            validate_quality_dimensions(
+                result.image.size, args.min_page_width, args.min_page_height
+            )
+        except (CropError, CaptureQualityError) as exc:
+            reason = "preflight-quality-failed" if isinstance(exc, CaptureQualityError) else "preflight-crop-failed"
+            diagnostic = save_diagnostic(archive, raw, page, reason)
+            raise type(exc)(f"{exc}; raw screenshot saved at {diagnostic}") from exc
         destination = folder / f"page-{page:04d}.png"
         result.image.save(destination, format="PNG")
         file_hash = sha256(destination)
@@ -308,6 +428,7 @@ def command_preflight(args: argparse.Namespace) -> None:
             "sha256": file_hash,
             "bounds": result.bounds,
             "crop_method": result.method,
+            "pixel_dimensions": list(result.image.size),
         })
     if len(hashes) != 3:
         raise DuplicateCaptureError("Preflight screenshots are not three distinct images")
@@ -321,11 +442,20 @@ def command_preflight(args: argparse.Namespace) -> None:
             "three_distinct_hashes": True,
             "page_status_matches": True,
             "crop_complete_confirmed": True,
+            "minimum_page_pixels_met": True,
+        },
+        "quality_profile": {
+            "mode": "high-fidelity" if high_fidelity else "standard",
+            "min_page_width": args.min_page_width,
+            "min_page_height": args.min_page_height,
+            "requires_capture_bounds": high_fidelity,
         },
         "samples": records,
         "human_report": (
             f"预检通过 / Preflight passed：共 {args.total_pages} 页；第 1、2、"
-            f"{args.representative_page} 页画面哈希不同，页码匹配，裁剪完整。"
+            f"{args.representative_page} 页画面哈希不同，页码匹配，裁剪完整；"
+            f"质量模式 {'high-fidelity' if high_fidelity else 'standard'}，"
+            f"样本像素 {[record['pixel_dimensions'] for record in records]}。"
         ),
     }
     preflight_path.write_text(
@@ -367,11 +497,21 @@ def command_process(args: argparse.Namespace) -> None:
         raise CaptureGuardError(f"Invalid raw screenshot: {raw}")
     validate_page_transition(args.expected_page, args.observed_page, args.previous_page)
 
+    quality_profile = preflight.get("quality_profile", {})
+    min_page_width = int(quality_profile.get("min_page_width", 0) or 0)
+    min_page_height = int(quality_profile.get("min_page_height", 0) or 0)
+
     try:
-        result = crop_page(raw, args.fallback_bounds)
-    except CropError as exc:
-        diagnostic = save_diagnostic(archive, raw, args.expected_page, "crop-failed")
-        raise CropError(f"{exc}; raw screenshot saved at {diagnostic}") from exc
+        if quality_profile.get("requires_capture_bounds") and args.capture_bounds is None:
+            raise CaptureQualityError(
+                "High-fidelity capture requires --capture-bounds from the verified browser geometry"
+            )
+        result = crop_page(raw, args.capture_bounds, args.fallback_bounds)
+        validate_quality_dimensions(result.image.size, min_page_width, min_page_height)
+    except (CropError, CaptureQualityError) as exc:
+        reason = "quality-failed" if isinstance(exc, CaptureQualityError) else "crop-failed"
+        diagnostic = save_diagnostic(archive, raw, args.expected_page, reason)
+        raise type(exc)(f"{exc}; raw screenshot saved at {diagnostic}") from exc
 
     staging = archive / ".staging"
     staging.mkdir(parents=True, exist_ok=True)
@@ -404,6 +544,7 @@ def command_process(args: argparse.Namespace) -> None:
         "next_page": payload["next_page"],
         "crop_bounds": result.bounds,
         "crop_method": result.method,
+        "pixel_dimensions": list(result.image.size),
     })
 
 
@@ -418,6 +559,7 @@ def command_resume(args: argparse.Namespace) -> None:
         "previous_page": next_page - 1 if next_page > 1 else None,
         "total_pages": preflight["total_pages"],
         "completed": bool(manifest.get("completed")),
+        "quality_profile": preflight.get("quality_profile", {"mode": "standard"}),
     })
 
 
@@ -448,11 +590,27 @@ def build_parser() -> argparse.ArgumentParser:
     poll.add_argument("--stable-reads", type=int, default=2)
     poll.set_defaults(func=command_poll_js)
 
+    geometry = commands.add_parser(
+        "geometry-js",
+        help="Generate bounded page-state and high-fidelity capture-geometry JavaScript",
+    )
+    geometry.add_argument("--expected-page", type=int, required=True)
+    geometry.add_argument("--previous-page", type=int)
+    geometry.add_argument("--timeout-ms", type=int, default=15000)
+    geometry.add_argument("--poll-ms", type=int, default=250)
+    geometry.add_argument("--stable-reads", type=int, default=2)
+    geometry.add_argument("--min-page-width", type=int, default=0)
+    geometry.add_argument("--min-page-height", type=int, default=0)
+    geometry.set_defaults(func=command_geometry_js)
+
     preflight = commands.add_parser("preflight", help="Validate three captures before bulk processing")
     preflight.add_argument("--archive", required=True)
     preflight.add_argument("--total-pages", type=int, required=True)
     preflight.add_argument("--representative-page", type=int, required=True)
     preflight.add_argument("--sample", action="append", required=True)
+    preflight.add_argument("--sample-bounds", action="append", default=[])
+    preflight.add_argument("--min-page-width", type=int, default=0)
+    preflight.add_argument("--min-page-height", type=int, default=0)
     preflight.add_argument("--confirm-page-match", action="store_true")
     preflight.add_argument("--confirm-crop-complete", action="store_true")
     preflight.set_defaults(func=command_preflight)
@@ -463,6 +621,7 @@ def build_parser() -> argparse.ArgumentParser:
     process.add_argument("--expected-page", type=int, required=True)
     process.add_argument("--observed-page", type=int, required=True)
     process.add_argument("--previous-page", type=int)
+    process.add_argument("--capture-bounds", type=parse_bounds)
     process.add_argument("--fallback-bounds", type=parse_bounds)
     process.add_argument("--source-url")
     process.add_argument("--label")
