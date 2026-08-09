@@ -6,3 +6,4 @@ diagnostics/
 preflight/
 .DS_Store
 Thumbs.db
+*.pdf

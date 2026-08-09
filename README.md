@@ -1,6 +1,6 @@
-# DocumentJsV1.2
+# DocumentJsV2
 
-DocumentJsV1.2 is a Codex skill for preserving web documents that a user is authorized to view but cannot conveniently download. It captures verified page screenshots, builds a resumable manifest, and generates an offline HTML viewer.
+DocumentJsV2 is a Codex skill for preserving web documents that a user is authorized to view but cannot conveniently download. It captures verified page screenshots, builds a resumable manifest, generates an offline HTML viewer, and can assemble finalized pages into a verified PDF.
 
 The KDocs adapter includes guarded page transitions, mandatory preflight checks, duplicate detection, crop diagnostics, and manifest-based resume support.
 
@@ -13,7 +13,7 @@ Use this skill only for content the user can normally access and is permitted to
 Place this repository at:
 
 ```text
-$CODEX_HOME/skills/document-js-v1-2
+$CODEX_HOME/skills/document-js-v2
 ```
 
 The capture workflow uses Kimi WebBridge for the user's existing browser session. The bundled Python scripts require Pillow.
@@ -23,10 +23,20 @@ The capture workflow uses Kimi WebBridge for the user's existing browser session
 Invoke the skill in Codex:
 
 ```text
-Use $document-js-v1-2 to save this authorized web document as a resumable offline archive: <URL>
+Use $document-js-v2 to save this authorized web document as a resumable offline archive and PDF: <URL>
 ```
 
 For KDocs readers, the skill automatically routes to `references/kdocs.md` and `scripts/kdocs_adapter.py`.
+
+## PDF output
+
+After the archive is verified and finalized, build a PDF with:
+
+```powershell
+python scripts/build_pdf.py --archive <archive-directory>
+```
+
+Use `--output <file.pdf>` to choose a destination. Existing PDFs are preserved unless `--replace` is explicitly supplied. PDF generation requires ReportLab and pypdf in the active Python runtime.
 
 ## Validation
 

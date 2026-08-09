@@ -1,16 +1,17 @@
 ---
-name: document-js-v1-2
-description: Save web documents that the user is authorized to view but cannot conveniently download by opening them in the user's logged-in browser, capturing each page or viewport as numbered screenshots, and building a resumable offline archive with source metadata and an HTML viewer. Use when the user asks to preserve, archive, screenshot, or study a login-gated web document, online reader, course handout, slide deck, image-based book, or paginated page that has no usable download option. Do not use to bypass authentication, paywalls, DRM, access controls, or site restrictions; only capture content the user can normally view and is permitted to retain.
+name: document-js-v2
+description: Save web documents that the user is authorized to view but cannot conveniently download by opening them in the user's logged-in browser, capturing each page or viewport as numbered screenshots, building a resumable offline archive with source metadata and an HTML viewer, and optionally assembling the verified pages into a multi-page PDF. Use when the user asks to preserve, archive, screenshot, study, or create a PDF from a login-gated web document, online reader, course handout, slide deck, image-based book, or paginated page that has no usable download option. Do not use to bypass authentication, paywalls, DRM, access controls, or site restrictions; only capture content the user can normally view and is permitted to retain.
 ---
 
-# DocumentJsV1.2
+# DocumentJsV2
 
-Create a local, resumable archive from content already visible in the user's authorized browser session. Preserve original screenshots as the source of truth and generate an offline `viewer.html` for study.
+Create a local, resumable archive from content already visible in the user's authorized browser session. Preserve original screenshots as the source of truth, generate an offline `viewer.html`, and optionally build a verified image-based PDF.
 
 ## Required tools
 
 - Use the installed `kimi-webbridge` skill for all browser navigation, interaction, snapshots, scrolling, and screenshots. Follow its session, tab, login, and Windows request-body rules.
 - Use `scripts/archive.py` for archive initialization, page registration, status checks, verification, and finalization.
+- Use `scripts/build_pdf.py` to create PDF output only after the screenshot archive passes verification and is finalized.
 - For `kdocs.cn`, read `references/kdocs.md` and use `scripts/kdocs_adapter.py`. Keep its selectors and capture restrictions site-specific.
 - Resolve a working Python executable from the environment. On Codex desktop, call `codex_app__load_workspace_dependencies` when needed.
 
@@ -143,9 +144,31 @@ python scripts/archive.py finalize --archive <archive-directory>
 
 Do not finalize if verification reports missing or changed files. Report the archive path, number of saved pages, whether it is complete, and any pages that need manual review. The primary study entry point is `viewer.html`; `manifest.json` preserves provenance and progress.
 
+### 9. Build optional PDF output
+
+When the user requests PDF output, build it from the finalized screenshot archive instead of reopening or recapturing the website:
+
+```text
+python scripts/build_pdf.py --archive <archive-directory>
+```
+
+Use `--output <file.pdf>` for a specific destination. If a PDF already exists and the user wants to rebuild it after correcting a page, use `--replace`.
+
+Apply these invariants:
+
+1. Treat the registered page images and manifest as the source of truth; the PDF is a reproducible derivative.
+2. Require the archive to be finalized and pass file, hash, duplicate, and sequential page-number verification before writing PDF data.
+3. Write to a temporary PDF first. Publish the destination only after the temporary file has the expected page count and every PDF page contains an image object.
+4. On failure, remove only the temporary output and preserve any existing valid PDF.
+5. Do not install missing PDF dependencies automatically. Report that the active Python runtime requires ReportLab and pypdf.
+6. Report the final path, page count, file size, SHA-256, and DPI.
+
+After replacing any registered screenshot, re-run archive verification and rebuild the PDF. Never treat a previously generated PDF as proof that the current manifest is valid.
+
 ## Partial requests
 
 - For a page range, capture only that range and include the range in labels.
 - If the user asks only for screenshots, still initialize and register an archive so numbering and resume behavior remain reliable.
+- If the user asks only for PDF, still create and verify the screenshot archive first; do not use PDF output to bypass the capture state machine.
 - If browser automation cannot operate a control because trusted input is required, ask the user to click it manually and continue from the resulting page.
 - If capture quality is unreadable, retry at a larger browser zoom or capture smaller regions rather than silently accepting poor images.

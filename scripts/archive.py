@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage resumable screenshot archives for the document-js-v1-2 skill."""
+"""Manage resumable screenshot archives for the document-js-v2 skill."""
 
 from __future__ import annotations
 
@@ -262,9 +262,7 @@ def command_replace(args: argparse.Namespace) -> None:
     output({"ok": True, "duplicate": False, "page": page, "next_page": len(manifest.get("pages", [])) + 1})
 
 
-def command_verify(args: argparse.Namespace) -> None:
-    archive = Path(args.archive).expanduser().resolve()
-    manifest = load_manifest(archive)
+def verify_manifest(archive: Path, manifest: dict) -> list[str]:
     problems = []
     seen_numbers = set()
     seen_hashes = {}
@@ -283,6 +281,13 @@ def command_verify(args: argparse.Namespace) -> None:
             problems.append(f"missing file for page {number}: {path}")
         elif sha256(path) != page.get("sha256"):
             problems.append(f"hash mismatch for page {number}: {path}")
+    return problems
+
+
+def command_verify(args: argparse.Namespace) -> None:
+    archive = Path(args.archive).expanduser().resolve()
+    manifest = load_manifest(archive)
+    problems = verify_manifest(archive, manifest)
     output({"ok": not problems, "archive": str(archive), "page_count": len(manifest.get("pages", [])), "problems": problems})
     if problems:
         raise SystemExit(1)
