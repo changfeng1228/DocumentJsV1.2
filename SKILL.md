@@ -1,9 +1,9 @@
 ---
-name: document-js-v2
+name: document-js-v2-5
 description: Save web documents that the user is authorized to view but cannot conveniently download by opening them in the user's logged-in browser, capturing each page or viewport as numbered screenshots, building a resumable offline archive with source metadata and an HTML viewer, and optionally assembling the verified pages into a multi-page PDF. Use when the user asks to preserve, archive, screenshot, study, or create a PDF from a login-gated web document, online reader, course handout, slide deck, image-based book, or paginated page that has no usable download option. Do not use to bypass authentication, paywalls, DRM, access controls, or site restrictions; only capture content the user can normally view and is permitted to retain.
 ---
 
-# DocumentJsV2
+# DocumentJsV2.5
 
 Create a local, resumable archive from content already visible in the user's authorized browser session. Preserve original screenshots as the source of truth, generate an offline `viewer.html`, and optionally build a verified image-based PDF.
 

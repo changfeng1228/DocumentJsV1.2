@@ -82,9 +82,9 @@ def command_build(args: argparse.Namespace) -> None:
     try:
         pdf = canvas.Canvas(str(temporary), pageCompression=1)
         pdf.setTitle(str(manifest.get("title", "Web document")))
-        pdf.setAuthor("DocumentJsV2")
+        pdf.setAuthor("DocumentJsV2.5")
         pdf.setSubject(f"Archived from {manifest.get('source_url', '')}")
-        pdf.setCreator("DocumentJsV2")
+        pdf.setCreator("DocumentJsV2.5")
         for page in pages:
             image_path = archive / page["file"]
             with Image.open(image_path) as image:

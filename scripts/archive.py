@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage resumable screenshot archives for the document-js-v2 skill."""
+"""Manage resumable screenshot archives for the document-js-v2-5 skill."""
 
 from __future__ import annotations
 

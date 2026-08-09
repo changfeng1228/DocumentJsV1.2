@@ -94,7 +94,7 @@ class PdfOutputTests(PdfFixture):
         self.assertEqual(3, len(reader.pages))
         self.assertFalse(reader.is_encrypted)
         self.assertEqual("PDF Regression", reader.metadata.title)
-        self.assertEqual("DocumentJsV2", reader.metadata.author)
+        self.assertEqual("DocumentJsV2.5", reader.metadata.author)
         for page in reader.pages:
             xobjects = page.get("/Resources", {}).get("/XObject", {})
             image_count = sum(

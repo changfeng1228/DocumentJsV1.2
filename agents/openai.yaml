@@ -1,4 +1,4 @@
 interface:
-  display_name: "DocumentJsV2"
+  display_name: "DocumentJsV2.5"
   short_description: "Archive authorized web documents as screenshots, HTML, and PDF"
-  default_prompt: "Use $document-js-v2 to save an authorized web document as a resumable offline archive and build a verified PDF when requested."
+  default_prompt: "Use $document-js-v2-5 to save an authorized web document as a resumable offline archive and build a verified PDF when requested."
